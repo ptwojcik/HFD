@@ -1,0 +1,1 @@
+This repository includes data and functions used on the course "Quantitative strategies on high-frequency data" taught by me at the Faculty of Economic Sciences, University of Warsaw on the Quantitative Finance specialization
