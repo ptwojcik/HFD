@@ -1,382 +1,145 @@
-# funkcja plot_positions_ma
-
-# funkcja rysująca framework strategii 1MA
-# dla pojedynczego dnia
+# functions drawing the strategy frameworks (price, indicators)
+# with positions shown as a coloured background, for a single day
+#
+#   plot_positions_ma   -- price and one moving average (1MA strategy)
+#   plot_positions_2mas -- price, fast and slow moving average (2MAs strategy)
+#   plot_positions_vb   -- signal with lower and upper threshold (volatility breakout)
+#
 
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
 import matplotlib.dates as mdates
+from matplotlib.patches import Patch
 
-def plot_positions_ma(data_plot,      # DataFrame z indeksem DatetimeIndex
-                      date_plot,      # Data jako string 'YYYY-MM-DD'
-                      col_price,      # nazwa kolumny z ceną
-                      col_ma,         # kolumna z MA/medianą
-                      col_pos,        # kolumna z pozycją (-1, 0, 1)
-                      title,          # tytuł wykresu
-                      save_graph = False,
-                      width = 10,
-                      height = 6,
-                      file_name = None):
-    """
-    Rysuje wykres cen z MA i pozycjami (tło kolorowe).
-    """
+POS_COLORS = {-1: 'red', 0: 'gray', 1: 'green'}
+POS_LABELS = {-1: 'short', 0: 'flat', 1: 'long'}
 
-    # Filtrowanie danych do podanej daty
-    data_day = data_plot.loc[data_plot.index.date == pd.to_datetime(date_plot).date()].copy()
-    data_day = data_day[[col_price, col_ma, col_pos]]
 
-    # Dodajemy kolumnę czasu i next_time (do prostokątów)
-    data_day = data_day.reset_index()
-    data_day.rename(columns={data_day.columns[0]: 'Time'}, inplace=True)
-    data_day["next_Time"] = data_day["Time"].shift(-1)
-    data_day["position"] = data_day[col_pos]
+def _select_day(data_plot, date_plot, cols):
+    """Filters data to one day and keeps the selected columns."""
+    day = data_plot.loc[data_plot.index.date == pd.to_datetime(date_plot).date(), cols]
+    if day.empty:
+        raise ValueError(f"No data for {date_plot}")
+    return day
 
-    # Kolory pozycji
-    pos_colors = {
-        -1: 'red',
-         0: 'gray',
-         1: 'green'
-    }
 
-    # 1. Inicjalizacja wykresu
-    fig, ax = plt.subplots(figsize=(width, height))
+def _shade_positions(ax, position):
+    """Coloured background: pos_t is held over (t-1, t]."""
+    times = position.index
+    segment = (position != position.shift()).cumsum()   # blocks of equal position
+    for _, block in position.groupby(segment):
+        value = block.iloc[0]
+        if pd.isna(value):
+            continue                                     # missing position -> white
+        i0 = times.get_loc(block.index[0])
+        start = times[i0 - 1] if i0 > 0 else times[0]
+        ax.axvspan(start, block.index[-1], color=POS_COLORS.get(int(value), 'white'),
+                   alpha=0.2, linewidth=0)
 
-    # 2. Najpierw rysujemy linie (cena i MA)
-    ax.plot(data_day["Time"], data_day[col_price], color='black', label='Cena')
-    ax.plot(data_day["Time"], data_day[col_ma], color='blue', label='MA', linewidth=1.5)
 
-    # 3. Dopiero teraz pobieramy granice osi Y
-    ymin, ymax = ax.get_ylim()
-
-    # 4. Dodajemy kolorowe tło dla pozycji
-    for i, row in data_day.iterrows():
-        if pd.isna(row['position']) or pd.isna(row['next_Time']):
-            continue
-        color = pos_colors.get(int(row['position']), 'white')
-        ax.add_patch(
-            Rectangle((row['Time'], ymin),
-                    row['next_Time'] - row['Time'],
-                    ymax - ymin,
-                    facecolor=color, alpha=0.2)
-        )
-
-    # Rysujemy wykresy linii
-    ax.plot(data_day["Time"], data_day[col_price], color='black', label='Cena')
-    ax.plot(data_day["Time"], data_day[col_ma], color='blue', label='MA', linewidth=1.5)
-
-    # Formatowanie osi
+def _finish(ax, fig, title, ylabel, tick_minutes, save_graph, file_name, rotation=0):
+    """Title, axes, legend, time ticks, saving and showing the figure."""
     ax.set_title(title)
-    ax.set_xlabel("Czas")
-    ax.set_ylabel("Cena / Sygnał pozycji")
-   # Usuń duplikaty w legendzie (jeśli się powtórzyły)
+    ax.set_xlabel("Time")
+    ax.set_ylabel(ylabel)
+
     handles, labels = ax.get_legend_handles_labels()
-    by_label = dict(zip(labels, handles))  # unikalne: etykieta → linia
-    ax.legend(by_label.values(), by_label.keys(), loc='upper left') 
-    # ax.grid(True)
-    plt.xticks(rotation=0)
+    by_label = dict(zip(labels, handles))                # remove duplicates
+    handles = list(by_label.values()) + [
+        Patch(color=POS_COLORS[k], alpha=0.3, label=POS_LABELS[k]) for k in (1, -1, 0)]
+    ax.legend(handles=handles, loc='upper left', fontsize=8, ncol=2)
 
-    # Formatowanie osi X – tylko czas (HH:MM)
+    ax.xaxis.set_major_locator(mdates.MinuteLocator(byminute=range(0, 60, tick_minutes)))
     ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
-    ax.xaxis.set_major_locator(mdates.MinuteLocator(interval=30))
+    plt.setp(ax.get_xticklabels(), rotation=rotation)
 
-    # Zapis wykresu jeśli trzeba
+    fig.tight_layout()
     if save_graph:
         if file_name is None:
-            raise ValueError("Musisz podać file_name jeśli save_graph=True")
-        plt.savefig(file_name, bbox_inches='tight', dpi=300)
-
-    plt.tight_layout()
+            raise ValueError("You have to provide a file_name if save_graph=True")
+        fig.savefig(file_name, bbox_inches='tight', dpi=300)
     plt.show()
     return ax
 
 
 #-----------------------------------------------
-# funkcja plot_positions_2mas
+# function plot_positions_ma
 
-# funkcja rysująca framework strategii 2MAs
-# dla pojedynczego dnia
-
-import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
-import matplotlib.dates as mdates
-
-def plot_positions_2mas(data_plot,      # DataFrame z indeksem DatetimeIndex
-                        date_plot,      # Data jako string 'YYYY-MM-DD'
-                        col_price,      # nazwa kolumny z ceną
-                        col_fma,        # kolumna z fast moving average
-                        col_sma,        # kolumna z slow moving average
-                        col_pos,        # kolumna z pozycją (-1, 0, 1)
-                        title,          # tytuł wykresu
-                        save_graph  =False,
-                        width = 10,
-                        height = 6,
-                        file_name = None):
+def plot_positions_ma(data_plot,      # DataFrame with DatetimeIndex
+                      date_plot,      # Date as string 'YYYY-MM-DD'
+                      col_price,      # name of the column with price
+                      col_ma,         # name of the column with MA/median
+                      col_pos,        # name of the column with position (-1, 0, 1)
+                      title,          # title of the plot
+                      save_graph=False,
+                      width=10,
+                      height=6,
+                      file_name=None):
     """
-    Rysuje wykres ceny, dwóch średnich (fma i sma) oraz pozycje jako kolorowe tło.
+    Draws a price chart with MA and positions (colored background).
     """
+    day = _select_day(data_plot, date_plot, [col_price, col_ma, col_pos])
 
-    # Filtrowanie danych do podanego dnia
-    data_day = data_plot.loc[data_plot.index.date == pd.to_datetime(date_plot).date()].copy()
-    data_day = data_day[[col_price, col_fma, col_sma, col_pos]].copy()
-
-    # Przygotowanie kolumn czasowych
-    data_day = data_day.reset_index()
-    data_day.rename(columns={data_day.columns[0]: 'Time'}, inplace=True)
-    data_day["next_Time"] = data_day["Time"].shift(-1)
-    data_day["position"] = data_day[col_pos]
-
-    # Kolory tła w zależności od pozycji
-    pos_colors = {
-        -1: 'red',
-         0: 'gray',
-         1: 'green'
-    }
-
-    # Inicjalizacja wykresu
     fig, ax = plt.subplots(figsize=(width, height))
+    _shade_positions(ax, day[col_pos])
+    ax.plot(day.index, day[col_price], color='black', label='Price')
+    ax.plot(day.index, day[col_ma], color='blue', label='MA', linewidth=1.5)
 
-    # Rysujemy linie: cena, FMA, SMA
-    ax.plot(data_day["Time"], data_day[col_price], color='gray', label='Cena')
-    ax.plot(data_day["Time"], data_day[col_fma], color='blue', label='Fast MA', linewidth=1.5)
-    ax.plot(data_day["Time"], data_day[col_sma], color='darkgreen', label='Slow MA', linewidth=1.5)
+    return _finish(ax, fig, title, "Price / signal", 30, save_graph, file_name)
 
-    # Pobierz aktualne granice osi Y po narysowaniu linii
-    ymin, ymax = ax.get_ylim()
 
-    # Dodaj prostokąty jako tło dla pozycji
-    for _, row in data_day.iterrows():
-        if pd.isna(row['position']) or pd.isna(row['next_Time']):
-            continue
-        color = pos_colors.get(int(row['position']), 'white')
-        ax.add_patch(
-            Rectangle((row['Time'], ymin),
-                      row['next_Time'] - row['Time'],
-                      ymax - ymin,
-                      facecolor=color,
-                      alpha=0.2)
-        )
+#-----------------------------------------------
+# function plot_positions_2mas
 
-    # Formatowanie osi i legenda
-    ax.set_title(title)
-    ax.set_xlabel("Czas")
-    ax.set_ylabel("Cena / Pozycja")
+def plot_positions_2mas(data_plot,      # DataFrame with DatetimeIndex
+                        date_plot,      # Date as string 'YYYY-MM-DD'
+                        col_price,      # name of the column with the price
+                        col_fma,        # name of the column with the fast moving average
+                        col_sma,        # name of the column with the slow moving average
+                        col_pos,        # name of the column with position (-1, 0, 1)
+                        title,          # title of the plot
+                        save_graph=False,
+                        width=10,
+                        height=6,
+                        file_name=None):
+    """
+    Draws a chart of price, two averages (fast and slow) and positions as a colored background.
+    """
+    day = _select_day(data_plot, date_plot, [col_price, col_fma, col_sma, col_pos])
 
-    # Usuń duplikaty w legendzie
-    handles, labels = ax.get_legend_handles_labels()
-    by_label = dict(zip(labels, handles))
-    ax.legend(by_label.values(), by_label.keys(), loc='upper left')
+    fig, ax = plt.subplots(figsize=(width, height))
+    _shade_positions(ax, day[col_pos])
+    ax.plot(day.index, day[col_price], color='gray', label='Price')
+    ax.plot(day.index, day[col_fma], color='blue', label='Fast MA', linewidth=1.5)
+    ax.plot(day.index, day[col_sma], color='darkgreen', label='Slow MA', linewidth=1.5)
 
-    # Oś X – format czasu
-    ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
-    
-    # Ticki co 30 minut, zaczynające się od pierwszego czasu
-    start = data_day["Time"].iloc[0]
-    end = data_day["Time"].iloc[-1]
-    tick_locs = pd.date_range(start=start, end=end, freq='30min')
-    ax.set_xticks(tick_locs)
-    ax.set_xlim(start, end)
-
-    # Zapis do pliku, jeśli wymagane
-    if save_graph:
-        if file_name is None:
-            raise ValueError("Musisz podać file_name jeśli save_graph=True")
-        plt.savefig(file_name, bbox_inches='tight', dpi=300)
-
-    plt.tight_layout()
-    plt.show()
-    return ax
-
+    return _finish(ax, fig, title, "Price / signal", 30, save_graph, file_name)
 
 
 #-----------------------------------------------------
-# funkcja plot_positions_vb
+# function plot_positions_vb
 
-import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
-import matplotlib.dates as mdates
-
-def plot_positions_vb(data_plot,       # DataFrame z indeksem DatetimeIndex
-                      date_plot,       # Data jako string 'YYYY-MM-DD'
-                      col_signal,      # kolumna z sygnałem głównym
-                      col_upper,       # kolumna z górnym ograniczeniem
-                      col_lower,       # kolumna z dolnym ograniczeniem
-                      col_pos,         # kolumna z pozycją (-1, 0, 1)
-                      title,           # tytuł wykresu
-                      save_graph = False,
-                      width = 10,
-                      height = 6,
-                      file_name = None):
+def plot_positions_vb(data_plot,       # DataFrame with DatetimeIndex
+                      date_plot,       # Date as string 'YYYY-MM-DD'
+                      col_signal,      # name of the column with the signal
+                      col_upper,       # name of the column with the upper boundary
+                      col_lower,       # name of the column with the lower boundary
+                      col_pos,         # name of the column with position (-1, 0, 1)
+                      title,           # title of the plot
+                      save_graph=False,
+                      width=10,
+                      height=6,
+                      file_name=None):
     """
-    Rysuje wykres sygnału z przedziałem (upper/lower) i tłem wg pozycji.
+    Draws a signal graph with a range (upper/lower) and background by position.
     """
+    day = _select_day(data_plot, date_plot, [col_signal, col_upper, col_lower, col_pos])
 
-    # Filtrowanie danych do podanego dnia
-    data_day = data_plot.loc[data_plot.index.date == pd.to_datetime(date_plot).date()].copy()
-    data_day = data_day[[col_signal, col_upper, col_lower, col_pos]].copy()
-
-    # Przygotowanie kolumn czasowych
-    data_day = data_day.reset_index()
-    data_day.rename(columns={data_day.columns[0]: 'Time'}, inplace=True)
-    data_day["next_Time"] = data_day["Time"].shift(-1)
-    data_day["position"] = data_day[col_pos]
-
-    # Kolory pozycji
-    pos_colors = {
-        -1: 'red',
-         0: 'gray',
-         1: 'green'
-    }
-
-    # Inicjalizacja wykresu
     fig, ax = plt.subplots(figsize=(width, height))
+    _shade_positions(ax, day[col_pos])
+    # we draw the signal and the range (lower and upper line)
+    ax.plot(day.index, day[col_signal], color='black', label='Signal')
+    ax.plot(day.index, day[col_upper], color='blue', linewidth=1.5, label='Upper bound')
+    ax.plot(day.index, day[col_lower], color='blue', linewidth=1.5, label='Lower bound')
 
-    # Rysujemy sygnał i przedział (dolna i górna linia)
-    ax.plot(data_day["Time"], data_day[col_signal], color='black', label='Sygnał')
-    ax.plot(data_day["Time"], data_day[col_upper], color='blue', linewidth=1.5, label='Upper Bound')
-    ax.plot(data_day["Time"], data_day[col_lower], color='blue', linewidth=1.5, label='Lower Bound')
-
-    # Ustawiamy zakres Y po narysowaniu linii
-    ymin, ymax = ax.get_ylim()
-
-    # Tło według pozycji
-    for _, row in data_day.iterrows():
-        if pd.isna(row['position']) or pd.isna(row['next_Time']):
-            continue
-        color = pos_colors.get(int(row['position']), 'white')
-        ax.add_patch(
-            Rectangle((row['Time'], ymin),
-                      row['next_Time'] - row['Time'],
-                      ymax - ymin,
-                      facecolor=color,
-                      alpha=0.2)
-        )
-
-    # Formatowanie osi i legenda
-    ax.set_title(title)
-    ax.set_xlabel("Czas")
-    ax.set_ylabel("Sygnał / Pozycja")
-
-    # Usuwanie duplikatów w legendzie
-    handles, labels = ax.get_legend_handles_labels()
-    by_label = dict(zip(labels, handles))
-    ax.legend(by_label.values(), by_label.keys(), loc='upper left')
-
-    # Formatowanie osi X: tylko godzina:minuta
-    ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
-
-    # Ticki co 15 minut od początku danych
-    start = data_day["Time"].iloc[0]
-    end = data_day["Time"].iloc[-1]
-    tick_locs = pd.date_range(start=start, end=end, freq='15min')
-    ax.set_xticks(tick_locs)
-    ax.set_xlim(start, end)
-    plt.xticks(rotation=45)
-
-    # Zapis wykresu do pliku, jeśli wymagany
-    if save_graph:
-        if file_name is None:
-            raise ValueError("Musisz podać file_name jeśli save_graph=True")
-        plt.savefig(file_name, bbox_inches='tight', dpi=300)
-
-    plt.tight_layout()
-    plt.show()
-    return ax
-    
-#-------------------------------------------------
-
-import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
-import matplotlib.dates as mdates
-
-def plot_positions_2vb(data_plot,          # DataFrame z DatetimeIndex
-                       date_plot,          # Data jako string 'YYYY-MM-DD'
-                       col_signal,         # kolumna z sygnałem
-                       col_upper_entry,    # górna bariera wejścia
-                       col_upper_exit,     # górna bariera wyjścia
-                       col_lower_entry,    # dolna bariera wejścia
-                       col_lower_exit,     # dolna bariera wyjścia
-                       col_pos,            # kolumna z pozycją (-1, 0, 1)
-                       title,              # tytuł wykresu
-                       save_graph=False,
-                       width=10,
-                       height=6,
-                       file_name=None):
-    """
-    Rysuje sygnał i przedziały strategii 2VB oraz tło wg pozycji.
-    """
-
-    # Filtrowanie danych do danego dnia
-    data_day = data_plot.loc[data_plot.index.date == pd.to_datetime(date_plot).date()].copy()
-    data_day = data_day[[col_signal, col_upper_entry, col_upper_exit, col_lower_entry, col_lower_exit, col_pos]].copy()
-
-    # Przygotowanie kolumn czasowych
-    data_day = data_day.reset_index()
-    data_day.rename(columns={data_day.columns[0]: 'Time'}, inplace=True)
-    data_day['next_Time'] = data_day['Time'].shift(-1)
-    data_day['position'] = data_day[col_pos]
-
-    # Kolory pozycji
-    pos_colors = {
-        -1: 'red',
-         0: 'gray',
-         1: 'green'
-    }
-
-    # Inicjalizacja wykresu
-    fig, ax = plt.subplots(figsize=(width, height))
-
-    # Rysowanie linii
-    ax.plot(data_day['Time'], data_day[col_signal], color='black', label='Sygnał')
-
-    ax.plot(data_day['Time'], data_day[col_upper_entry], color='blue', linestyle='--', linewidth=1.5, label='Upper Entry')
-    ax.plot(data_day['Time'], data_day[col_upper_exit], color='blue', linestyle='-', linewidth=1.5, label='Upper Exit')
-    ax.plot(data_day['Time'], data_day[col_lower_entry], color='darkorange', linestyle='--', linewidth=1.5, label='Lower Entry')
-    ax.plot(data_day['Time'], data_day[col_lower_exit], color='darkorange', linestyle='-', linewidth=1.5, label='Lower Exit')
-
-    # Pobranie zakresu osi Y
-    ymin, ymax = ax.get_ylim()
-
-    # Kolorowe tło wg pozycji
-    for _, row in data_day.iterrows():
-        if pd.isna(row['position']) or pd.isna(row['next_Time']):
-            continue
-        color = pos_colors.get(int(row['position']), 'white')
-        ax.add_patch(Rectangle((row['Time'], ymin),
-                               row['next_Time'] - row['Time'],
-                               ymax - ymin,
-                               facecolor=color,
-                               alpha=0.2))
-
-    # Formatowanie
-    ax.set_title(title)
-    ax.set_xlabel("Czas")
-    ax.set_ylabel("Sygnał / Pozycja")
-
-    # Legenda bez duplikatów
-    handles, labels = ax.get_legend_handles_labels()
-    by_label = dict(zip(labels, handles))
-    ax.legend(by_label.values(), by_label.keys(), loc='upper left')
-
-    # Formatowanie osi X – HH:MM
-    ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
-    start = data_day["Time"].iloc[0]
-    end = data_day["Time"].iloc[-1]
-    tick_locs = pd.date_range(start=start, end=end, freq='15min')
-    ax.set_xticks(tick_locs)
-    ax.set_xlim(start, end)
-    plt.xticks(rotation=45)
-
-    # Zapis wykresu jeśli potrzebny
-    if save_graph:
-        if file_name is None:
-            raise ValueError("Musisz podać file_name jeśli save_graph=True")
-        plt.savefig(file_name, bbox_inches='tight', dpi=300)
-
-    plt.tight_layout()
-    plt.show()
-    return ax
-
+    return _finish(ax, fig, title, "Signal", 15, save_graph, file_name, rotation=45)
